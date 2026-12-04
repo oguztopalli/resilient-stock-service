@@ -1,61 +1,55 @@
 package com.oguz.resilientstockservice.service;
 
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.kafka.annotation.KafkaListener;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.util.logging.Logger;
-
+/**
+ * Asynchronous Kafka consumer for {@code stock-updates} events.
+ *
+ * <p>Note: Database persistence is currently simulated with sleep/logging hooks to keep
+ * the local reference stack lightweight. Adding a real relational persistence layer,
+ * Dead Letter Topic (DLT), and idempotent consumption is tracked in {@code ROADMAP.md}.
+ */
+@Slf4j
 @Service
 public class StockConsumer {
 
-    private static final Logger logger = Logger.getLogger(StockConsumer.class.getName());
-
-    // groupId: application.yml'da verdiğimiz isimle aynı olmalı
-    @KafkaListener(topics = "stock-updates", groupId = "stock-group")
+    @KafkaListener(topics = ExternalStockService.STOCK_UPDATES_TOPIC, groupId = "stock-group")
     @Transactional
     public void consumeMessage(String message) {
-        logger.info(">>> KAFKA TÜKETİCİSİ YAKALADI: " + message);
-        
-        // Buraya "Thread.sleep(5000)" bile koysan, kullanıcıyı etkilemez!
-        // Çünkü bu işlem tamamen arka planda (Asenkron) dönüyor.
+        log.info("Kafka consumer received stock update: {}", message);
+
+        // Runs asynchronously off the HTTP request thread
         processMessageInBackground(message);
 
-        logger.info(">>> [TRANSACTION BAŞLADI] Mesaj alındı: " + message);
-        
-        // Veritabanı işlemini çağırıyoruz
+        log.info("Starting simulated persistence transaction for message: {}", message);
         processMessageInDB(message);
-
-        logger.info("<<< [TRANSACTION COMMIT] İşlem başarıyla bitti.");
+        log.info("Completed simulated persistence transaction for message: {}", message);
     }
 
     private void processMessageInDB(String msg) {
-        // Veritabanı yazma simülasyonu
-        try {
-            // Burası normalde repository.save(entity) olur.
-            logger.info("... Veritabanına yazılıyor ...");
-            
-            // HATA SİMÜLASYONU (Test etmek için)
-            // Eğer mesajın içinde "FAIL" kelimesi varsa patlat!
-            if (msg.contains("FAIL")) {
-                throw new RuntimeException("Veritabanı bağlantısı koptu!");
-            }
+        log.info("Writing stock update to simulated persistence layer: {}", msg);
 
-            Thread.sleep(1000); 
-
-        } catch (InterruptedException e) {
-            e.printStackTrace();
+        // Failure injection hook for testing rollback/error handling paths
+        if (msg != null && msg.contains("FAIL")) {
+            throw new RuntimeException("Simulated database write failure for payload: " + msg);
         }
-        // Not: RuntimeException fırlatıldığında Spring otomatik Rollback yapar.
+
+        sleepMillis(1000);
     }
 
     private void processMessageInBackground(String msg) {
+        sleepMillis(2000);
+        log.info("Finished background processing for stock update: {}", msg);
+    }
+
+    protected void sleepMillis(long millis) {
         try {
-            // Veritabanına yazma simülasyonu (2 saniye sürsün)
-            Thread.sleep(2000); 
-            logger.info("--- [DB SAVE] Veri başarıyla işlendi ve kaydedildi: " + msg);
+            Thread.sleep(millis);
         } catch (InterruptedException e) {
-            e.printStackTrace();
+            Thread.currentThread().interrupt();
         }
     }
 }

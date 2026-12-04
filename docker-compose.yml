@@ -1,6 +1,5 @@
-version: '3.8'
 services:
-  # 1. ZOOKEEPER (Kafka'nın beyni)
+  # 1. Zookeeper (Kafka cluster coordination)
   zookeeper:
     image: confluentinc/cp-zookeeper:7.5.0
     container_name: zookeeper
@@ -10,7 +9,7 @@ services:
       ZOOKEEPER_CLIENT_PORT: 2181
       ZOOKEEPER_TICK_TIME: 2000
 
-  # 2. KAFKA (Mesaj Kuyruğu)
+  # 2. Apache Kafka (Asynchronous stock update event stream)
   kafka:
     image: confluentinc/cp-kafka:7.5.0
     container_name: kafka
@@ -21,41 +20,52 @@ services:
     environment:
       KAFKA_BROKER_ID: 1
       KAFKA_ZOOKEEPER_CONNECT: 'zookeeper:2181'
-      # Dışarıdan (IDE) erişim için 9092, İçeriden (Docker) erişim için 29092
+      # 9092 for host/IDE clients, 29092 for internal Docker network services
       KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,PLAINTEXT_INTERNAL:PLAINTEXT
       KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://localhost:9092,PLAINTEXT_INTERNAL://kafka:29092
       KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
       KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
       KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+    healthcheck:
+      test: ["CMD", "kafka-broker-api-versions", "--bootstrap-server", "localhost:9092"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
 
-  # 3. REDIS (Rate Limiting için)
+  # 3. Redis (Distributed Bucket4j token bucket state via Redisson)
   redis:
-    image: redis
+    image: redis:7.2-alpine
     container_name: redis
     ports:
       - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
 
-  # 4. ZIPKIN (Trace İzleme için)
+  # 4. Zipkin (Distributed trace collection and UI)
   zipkin:
-    image: openzipkin/zipkin
+    image: openzipkin/zipkin:3.4
     container_name: zipkin
     ports:
       - "9411:9411"
 
-  # 5. UYGULAMA (Resilient Stock Service)
+  # 5. Application (Resilient Stock Service)
   app:
-    build: .  # Dockerfile'ı burada ara ve build et
+    build: .
     container_name: stock-service
     ports:
-      - "8080:8080" # Dışarıya 8080 portunu aç
+      - "8080:8080"
     depends_on:
-      - kafka
-      - redis
-      - zipkin
+      kafka:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      zipkin:
+        condition: service_started
     environment:
-      # Application.yml ayarlarını buradan EZİYORUZ (Override)
-      # Artık localhost yok, servis isimleri var!
       SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:29092
       SPRING_DATA_REDIS_HOST: redis
       MANAGEMENT_ZIPKIN_TRACING_ENDPOINT: http://zipkin:9411/api/v2/spans
-    restart: on-failure # Eğer Kafka henüz hazır değilse ve app çökerse tekrar dene
+    restart: on-failure

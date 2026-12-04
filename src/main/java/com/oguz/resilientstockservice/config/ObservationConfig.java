@@ -7,11 +7,10 @@ import org.springframework.context.annotation.Configuration;
 @Configuration
 public class ObservationConfig {
 
-    // YAML dosyasına güvenmek yerine, kodu burada zorluyoruz.
-    // ALWAYS_SAMPLE = %100 her isteği kaydet demek.
+    // Sample 100% of traces locally so every request is visible in Zipkin.
+    // In production workloads, reduce sampling probability via configuration.
     @Bean
     public Sampler defaultSampler() {
         return Sampler.ALWAYS_SAMPLE;
     }
-
 }

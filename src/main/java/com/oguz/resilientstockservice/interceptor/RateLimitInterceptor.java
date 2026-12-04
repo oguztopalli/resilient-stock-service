@@ -1,55 +1,48 @@
 package com.oguz.resilientstockservice.interceptor;
 
+import com.oguz.resilientstockservice.service.RateLimiterService;
 import io.github.bucket4j.Bucket;
 import io.github.bucket4j.ConsumptionProbe;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
-import org.springframework.beans.factory.annotation.Autowired;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
 import org.springframework.web.servlet.HandlerInterceptor;
-import com.oguz.resilientstockservice.service.RateLimiterService;
 
+@Slf4j
 @Component
+@RequiredArgsConstructor
 public class RateLimitInterceptor implements HandlerInterceptor {
 
-    @Autowired
-    private RateLimiterService rateLimiterService;
+    private final RateLimiterService rateLimiterService;
 
     @Override
     public boolean preHandle(HttpServletRequest request, HttpServletResponse response, Object handler) throws Exception {
-        
-        // İstemciyi tanıyalım (Header'da X-API-KEY olduğunu varsayıyoruz veya IP alabiliriz)
         String apiKey = request.getHeader("X-API-KEY");
-        
-        if (apiKey == null || apiKey.isEmpty()) {
-            // Demo için API key yoksa IP adresini kullanabiliriz
+
+        if (apiKey == null || apiKey.isBlank()) {
+            // Fall back to client IP when no API key header is provided
             apiKey = request.getRemoteAddr();
         }
 
-        System.out.println(">>> İstek Geldi! URL: " + request.getRequestURI());
-        System.out.println(">>> Kullanıcı Key: " + apiKey);
+        log.debug("Incoming request uri={} key={}", request.getRequestURI(), apiKey);
 
         Bucket tokenBucket = rateLimiterService.resolveBucket(apiKey);
-
-        // 1 jeton harcamayı dene
         ConsumptionProbe probe = tokenBucket.tryConsumeAndReturnRemaining(1);
 
         if (probe.isConsumed()) {
-            System.out.println(">>> BAŞARILI. Kalan Hak: " + probe.getRemainingTokens()); 
-            // Başarılı, kalan hakkı header'a ekle (Kullanıcı dostu yaklaşım)
+            log.debug("Rate limit allowed for key={}, remainingTokens={}", apiKey, probe.getRemainingTokens());
             response.addHeader("X-Rate-Limit-Remaining", String.valueOf(probe.getRemainingTokens()));
             return true;
-        } else {
-            System.out.println(">>> LİMİT DOLDU! Engellendi.");
-            // Başarısız, limit doldu.
-            long waitForRefill = probe.getNanosToWaitForRefill() / 1_000_000_000;
-            
-            response.addHeader("X-Rate-Limit-Retry-After-Seconds", String.valueOf(waitForRefill));
-            response.sendError(HttpStatus.TOO_MANY_REQUESTS.value(), "Çok fazla istek attınız. Lütfen bekleyin.");
-            return false;
         }
+
+        long waitForRefillSeconds = Math.max(1L, (probe.getNanosToWaitForRefill() + 999_999_999L) / 1_000_000_000L);
+        log.warn("Rate limit exceeded for key={}, retryAfterSeconds={}", apiKey, waitForRefillSeconds);
+
+        response.addHeader("X-Rate-Limit-Retry-After-Seconds", String.valueOf(waitForRefillSeconds));
+        response.sendError(HttpStatus.TOO_MANY_REQUESTS.value(), "Too many requests. Please retry later.");
+        return false;
     }
-
 }
-
